@@ -1,0 +1,5 @@
+solution/data/
+solution/artifacts/
+__pycache__/
+*.pyc
+.DS_Store
