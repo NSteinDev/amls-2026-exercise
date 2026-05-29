@@ -315,11 +315,12 @@ def run_cleaning(df: pd.DataFrame):
 # ================================================================
 # ENTRY POINT
 # ================================================================
-print("Loading training data...")
-df = pd.read_parquet(DATA_DIR)
-print(f"  Loaded {len(df):,} rows\n")
+if __name__ == "__main__":
+    print("Loading training data...")
+    df = pd.read_parquet(DATA_DIR)
+    print(f"  Loaded {len(df):,} rows\n")
 
-if args.explore:
-    run_exploration(df)
-else:
-    run_cleaning(df)
+    if args.explore:
+        run_exploration(df)
+    else:
+        run_cleaning(df)
