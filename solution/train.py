@@ -1,18 +1,13 @@
 """
-AMLS 2026 - Task 1.2: Classical Baseline Training
---------------------------------------------------
-Model    : Logistic Regression on handcrafted image features
-Features : DCT coefficients + colour statistics + noise residuals
-Calibration: finds decision threshold on calibration split
-             such that FPR on real images <= 20%
+Task 1.2: 
 
 Run:
     python train.py --timeout_seconds 1800
 
 Outputs:
-    artifacts/task02/model.pkl        -- trained model + scaler
-    artifacts/task02/threshold.txt    -- calibrated decision threshold
-    artifacts/task02/metrics.txt      -- validation metrics
+    artifacts/task02/model.pkl        
+    artifacts/task02/threshold.txt    
+    artifacts/task02/metrics.txt      
 """
 
 import io
@@ -32,9 +27,8 @@ from sklearn.metrics import (
     recall_score, confusion_matrix, classification_report
 )
 
-# ----------------------------------------------------------------
-# CLI
-# ----------------------------------------------------------------
+
+# CLI scripts
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=1800)
 args = parser.parse_args()
@@ -42,18 +36,14 @@ args = parser.parse_args()
 START_TIME = time.time()
 TIMEOUT    = args.timeout_seconds
 
-# ----------------------------------------------------------------
 # Paths
-# ----------------------------------------------------------------
 BASE_DIR  = Path(__file__).parent
 PREP_DIR  = BASE_DIR / "artifacts" / "prepared"
 CLEAN_DIR = BASE_DIR / "artifacts" / "cleaned"
 OUT_DIR   = BASE_DIR / "artifacts" / "task02"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# ----------------------------------------------------------------
 # Helpers
-# ----------------------------------------------------------------
 def time_left():
     return TIMEOUT - (time.time() - START_TIME)
 
@@ -62,24 +52,22 @@ def decode_image(raw_bytes: bytes) -> Image.Image:
     return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
 
 
-# ================================================================
-# FEATURE EXTRACTION
-# ================================================================
+# Feature extraction steps
 def extract_features(raw_bytes: bytes) -> np.ndarray:
     """
     Extract three feature groups from a single image:
-      1. DCT coefficients  -- captures frequency-domain artefacts
+      1. DCT coefficients  -> captures frequency-domain artefacts
          AI generators leave characteristic patterns in high frequencies
-      2. Colour statistics -- saturation, brightness, per-channel means/stds
+      2. Colour statistics -> saturation, brightness, per-channel means/stds
          AI images tend to be more saturated and uniformly bright
-      3. Noise residuals   -- std and mean absolute of noise after blur
+      3. Noise residuals   -> std and mean absolute of noise after blur
          AI images are unnaturally smooth (low noise std)
 
     All features are concatenated into a single 1D vector.
     """
     img = decode_image(raw_bytes)
 
-    # ---- 1. DCT features ----------------------------------------
+    # 1. DCT features 
     # Convert to grayscale, compute 2D DCT, take top-left 8x8 block
     # (low-frequency coefficients), flatten to 64 values.
     # Skip DC component (index 0,0) as it just encodes mean brightness.
@@ -88,7 +76,7 @@ def extract_features(raw_bytes: bytes) -> np.ndarray:
     dct_block = dct2d[:8, :8].flatten()          # 64 values
     dct_block[0] = 0                              # zero out DC component
 
-    # ---- 2. Colour statistics ------------------------------------
+    # 2. Colour statistics 
     arr = np.array(img.resize((64, 64)), dtype=np.float32) / 255.0
     r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
     r_mean, g_mean, b_mean = r.mean(), g.mean(), b.mean()
@@ -102,7 +90,7 @@ def extract_features(raw_bytes: bytes) -> np.ndarray:
         saturation, brightness, global_contrast,
     ])                                            # 9 values
 
-    # ---- 3. Noise residuals -------------------------------------
+    # 3. Noise residuals 
     # Subtract a Gaussian-blurred version to isolate high-freq noise.
     # Real camera images have organic noise; AI images are unnaturally smooth.
     gray_img  = img.convert("L").resize((64, 64))
@@ -115,7 +103,7 @@ def extract_features(raw_bytes: bytes) -> np.ndarray:
 
     noise_feats = np.array([noise_std, noise_mean_abs, noise_kurtosis])  # 3 values
 
-    # ---- Concatenate all features --------------------------------
+    # Concatenate all features 
     return np.concatenate([dct_block, colour_feats, noise_feats])  # 76 values total
 
 
@@ -132,9 +120,8 @@ def extract_all_features(df: pd.DataFrame, desc: str = "") -> tuple:
     return np.array(features), np.array(labels)
 
 
-# ================================================================
-# CALIBRATION — find threshold for FPR <= 20%
-# ================================================================
+
+# Calibration steps (FPR <= 20%)
 def find_threshold(model, scaler, cal_df: pd.DataFrame,
                    target_fpr: float = 0.20) -> float:
     """
@@ -145,7 +132,7 @@ def find_threshold(model, scaler, cal_df: pd.DataFrame,
     print("\nCalibrating threshold on calibration split...")
     X_cal, y_cal = extract_all_features(cal_df, desc="calibration")
     X_cal = scaler.transform(X_cal)
-    probs = model.predict_proba(X_cal)[:, 1]  # P(ai_generated)
+    probs = model.predict_proba(X_cal)[:, 1]  
 
     best_threshold = 0.5
     best_recall    = 0.0
@@ -166,38 +153,29 @@ def find_threshold(model, scaler, cal_df: pd.DataFrame,
     return float(best_threshold)
 
 
-# ================================================================
-# MAIN
-# ================================================================
+# Main
 print("=" * 55)
 print("Task 1.2 — Classical Baseline (Logistic Regression)")
 print("=" * 55)
 
-# ----------------------------------------------------------------
 # 1. Load cleaned training data
-# ----------------------------------------------------------------
 print("\n[1/4] Loading training data...")
 train_df = pd.read_parquet(CLEAN_DIR / "train.parquet")
 print(f"  Rows  : {len(train_df):,}")
 print(f"  Real  : {(train_df['binary_label']==0).sum():,}")
 print(f"  AI    : {(train_df['binary_label']==1).sum():,}")
 
-# ----------------------------------------------------------------
 # 2. Extract features
-# ----------------------------------------------------------------
 print("\n[2/4] Extracting features from training data...")
 X_train, y_train = extract_all_features(train_df, desc="train")
 print(f"  Feature vector size : {X_train.shape[1]}")
 print(f"  X_train shape       : {X_train.shape}")
 
-# Check timeout before training
 if time_left() < 120:
     print("Not enough time left for training. Exiting.")
     exit(1)
 
-# ----------------------------------------------------------------
 # 3. Scale + train
-# ----------------------------------------------------------------
 print("\n[3/4] Training Logistic Regression...")
 
 # StandardScaler: zero mean, unit variance per feature
@@ -224,16 +202,12 @@ train_preds = model.predict(X_train_scaled)
 train_recall = recall_score(y_train, train_preds)
 print(f"  Train recall_ai : {train_recall:.3f}")
 
-# ----------------------------------------------------------------
 # 4. Calibrate threshold on calibration split
-# ----------------------------------------------------------------
 print("\n[4/4] Calibrating threshold...")
 cal_df = pd.read_parquet(PREP_DIR / "calibration.parquet")
 threshold = find_threshold(model, scaler, cal_df, target_fpr=0.20)
 
-# ----------------------------------------------------------------
 # Validate on validation split
-# ----------------------------------------------------------------
 print("\nValidating on validation split...")
 val_df = pd.read_parquet(PREP_DIR / "validation.parquet")
 X_val, y_val = extract_all_features(val_df, desc="validation")
@@ -258,9 +232,7 @@ if val_fpr > 0.20:
 else:
     print("  FPR constraint satisfied.")
 
-# ----------------------------------------------------------------
 # Save model, scaler, threshold, metrics
-# ----------------------------------------------------------------
 print("\nSaving artifacts...")
 
 with open(OUT_DIR / "model.pkl", "wb") as f:

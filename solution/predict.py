@@ -1,9 +1,5 @@
 """
-AMLS 2026 - Task 1.2: Inference / Prediction
----------------------------------------------
-Loads the trained logistic regression model and calibrated threshold
-from artifacts/task02/, runs inference on data/predict/, and writes
-predictions to artifacts/task02/predictions.csv.
+Task 1.2: 
 
 Run:
     python predict.py --timeout_seconds 600
@@ -21,9 +17,7 @@ from PIL import Image, ImageFilter
 from scipy.fftpack import dct
 import colorsys
 
-# ----------------------------------------------------------------
-# CLI
-# ----------------------------------------------------------------
+# CLI scripts
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=600)
 args = parser.parse_args()
@@ -31,17 +25,13 @@ args = parser.parse_args()
 START_TIME = time.time()
 TIMEOUT    = args.timeout_seconds
 
-# ----------------------------------------------------------------
 # Paths
-# ----------------------------------------------------------------
 BASE_DIR    = Path(__file__).parent
 PREDICT_DIR = BASE_DIR / "data" / "predict"
 MODEL_DIR   = BASE_DIR / "artifacts" / "task02"
 OUT_FILE    = MODEL_DIR / "predictions.csv"
 
-# ----------------------------------------------------------------
 # Helpers
-# ----------------------------------------------------------------
 def time_left():
     return TIMEOUT - (time.time() - START_TIME)
 
@@ -92,16 +82,12 @@ def extract_features(raw_bytes: bytes) -> np.ndarray:
     return np.concatenate([dct_block, colour_feats, noise_feats])
 
 
-# ================================================================
-# MAIN
-# ================================================================
+# Main
 print("=" * 55)
 print("Task 1.2 — Predict")
 print("=" * 55)
 
-# ----------------------------------------------------------------
 # 1. Load model and threshold
-# ----------------------------------------------------------------
 print("\n[1/3] Loading model and threshold...")
 
 with open(MODEL_DIR / "model.pkl", "rb") as f:
@@ -115,9 +101,7 @@ with open(MODEL_DIR / "threshold.txt", "r") as f:
 print(f"  Model loaded     : Logistic Regression")
 print(f"  Threshold        : {threshold:.2f}")
 
-# ----------------------------------------------------------------
 # 2. Load predict split and extract features
-# ----------------------------------------------------------------
 print("\n[2/3] Loading predict data and extracting features...")
 
 dfs = []
@@ -146,9 +130,7 @@ for i, row in enumerate(df.itertuples(index=False), start=1):
         elapsed = time.time() - START_TIME
         print(f"  {i:,}/{len(df):,} processed  ({elapsed:.0f}s elapsed)")
 
-# ----------------------------------------------------------------
 # 3. Predict and save
-# ----------------------------------------------------------------
 print("\n[3/3] Running predictions...")
 
 X      = scaler.transform(np.array(features))

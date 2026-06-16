@@ -1,30 +1,13 @@
 """
-AMLS 2026 - Task 1.1: Data Exploration and Cleaning
------------------------------------------------------
+Task 1.1: Data Exploration and Cleaning
+
 Two modes:
 
-    # explore only -- saves plots, prints stats, no cleaning
+    # explore only -> saves plots, prints stats, no cleaning
     python clean.py --explore
 
-    # clean only -- grader calls this
+    # clean only -> outputs cleaned data
     python clean.py --timeout_seconds 600
-
-Exploration findings:
-  - 29,688 images, 6 classes perfectly balanced (4,948 each)
-  - Binary split: 4,948 real vs 24,740 AI (1:5 ratio)
-  - All AI images are fixed-size squares: classes 1-3,5 at 320x320,
-    class 4 (DALL-E 3) at 270x270 -- zero variance
-  - Real images vary: 156-640px wide, 128-640px tall, non-square
-  - Resolution alone would trivially separate classes -- must eliminate
-  - No corrupt or unreadable images found
-
-Cleaning steps (deterministic):
-  1. Decode each image from raw bytes
-  2. Center-crop to square (removes aspect ratio signal)
-  3. Resize to 224x224 using LANCZOS (removes resolution signal,
-     good size for CPU-friendly CNN training)
-  4. Skip any image that fails to decode (defensive, none expected)
-  5. Save cleaned dataset to artifacts/cleaned/train.parquet
 """
 
 import io
@@ -38,15 +21,15 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from PIL import Image
 
-# ----------------------------------------------------------------
-# CLI
-# ----------------------------------------------------------------
+
+# CLI scripts
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=600)
 parser.add_argument("--explore", action="store_true",
                     help="Run exploration and save plots. Does not clean.")
 args = parser.parse_args()
 
+# Gloabal variables
 START_TIME  = time.time()
 TIMEOUT     = args.timeout_seconds
 TARGET_SIZE = 224
@@ -60,23 +43,18 @@ CLASS_NAMES = {
     5: "Midjourney",
 }
 
-# ----------------------------------------------------------------
 # Paths
-# ----------------------------------------------------------------
 BASE_DIR  = Path(__file__).parent
 DATA_DIR  = BASE_DIR / "data" / "train"
 EXPL_DIR  = BASE_DIR / "artifacts" / "exploration"
 CLEAN_DIR = BASE_DIR / "artifacts" / "cleaned"
 
-# ----------------------------------------------------------------
-# Shared helpers
-# ----------------------------------------------------------------
+# Helper functions
 def decode_image(raw_bytes):
     return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
 
 
 def center_crop_square(img: Image.Image) -> Image.Image:
-    """Crop the largest centered square from an image."""
     w, h = img.size
     side = min(w, h)
     left = (w - side) // 2
@@ -85,10 +63,6 @@ def center_crop_square(img: Image.Image) -> Image.Image:
 
 
 def clean_image(raw_bytes: bytes):
-    """
-    Decode -> center-crop -> resize -> re-encode as JPEG.
-    Returns None if the image cannot be decoded.
-    """
     try:
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         img = center_crop_square(img)
@@ -104,18 +78,14 @@ def time_left():
     return TIMEOUT - (time.time() - START_TIME)
 
 
-# ================================================================
-# EXPLORATION
-# ================================================================
+# Exploration steps
 def run_exploration(df: pd.DataFrame):
     EXPL_DIR.mkdir(parents=True, exist_ok=True)
     print("=" * 55)
     print("Exploration")
     print("=" * 55)
 
-    # ----------------------------------------------------------------
     # 1. Class distribution
-    # ----------------------------------------------------------------
     print("\n[1/4] Class distribution...")
     source_counts = df["source_class"].value_counts().sort_index()
     binary_counts = df["source_class"].apply(
@@ -150,9 +120,7 @@ def run_exploration(df: pd.DataFrame):
     plt.close()
     print(f"  Saved -> artifacts/exploration/01_class_distribution.png")
 
-    # ----------------------------------------------------------------
     # 2. Image size distribution per class
-    # ----------------------------------------------------------------
     print("\n[2/4] Image size distribution per class...")
     records = []
     for _, row in df.iterrows():
@@ -190,9 +158,7 @@ def run_exploration(df: pd.DataFrame):
     plt.close()
     print(f"  Saved -> artifacts/exploration/02_size_distribution.png")
 
-    # ----------------------------------------------------------------
     # 3. Colour statistics
-    # ----------------------------------------------------------------
     print("\n[3/4] Colour statistics...")
     colour_records = []
     for _, row in df.sample(min(3000, len(df)), random_state=42).iterrows():
@@ -228,9 +194,7 @@ def run_exploration(df: pd.DataFrame):
     plt.close()
     print(f"  Saved -> artifacts/exploration/03_colour_stats.png")
 
-    # ----------------------------------------------------------------
     # 4. Sample image grid
-    # ----------------------------------------------------------------
     print("\n[4/4] Saving sample image grid...")
     fig, axes = plt.subplots(3, 6, figsize=(18, 9))
     fig.suptitle("Sample images per class (3 per class)", fontsize=13)
@@ -254,9 +218,7 @@ def run_exploration(df: pd.DataFrame):
     print(f"\nAll plots saved to: {EXPL_DIR.resolve()}")
 
 
-# ================================================================
-# CLEANING
-# ================================================================
+# Cleaning steps
 def run_cleaning(df: pd.DataFrame):
     CLEAN_DIR.mkdir(parents=True, exist_ok=True)
     OUT_FILE = CLEAN_DIR / "train.parquet"
@@ -277,12 +239,14 @@ def run_cleaning(df: pd.DataFrame):
             print(f"  Timeout approaching -- stopping at row {i}, writing partial output.")
             break
 
+        # decode, crop, resize, re-encode (skips unreadable images)
         cleaned = clean_image(row.image)
 
         if cleaned is None:
             skipped += 1
             continue
 
+        # merge source_class 1-5 into binary label 1 (ai_generated)
         cleaned_images.append(cleaned)
         cleaned_labels.append(0 if row.source_class == 0 else 1)
 
@@ -312,9 +276,7 @@ def run_cleaning(df: pd.DataFrame):
     print(f"  Saved to      : {OUT_FILE}")
 
 
-# ================================================================
-# ENTRY POINT
-# ================================================================
+# Entry point
 if __name__ == "__main__":
     print("Loading training data...")
     df = pd.read_parquet(DATA_DIR)
