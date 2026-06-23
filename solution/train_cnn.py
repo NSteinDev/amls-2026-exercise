@@ -20,20 +20,17 @@ from sklearn.metrics import confusion_matrix
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=1800)
-# Standardwerte auf die experimentellen Bestwerte gesetzt
-parser.add_argument("--pos_weight", type=float, default=0.4)
+# Stabilisierte Parameter
+parser.add_argument("--pos_weight", type=float, default=0.6)
 parser.add_argument("--batch_size", type=int, default=64)
 parser.add_argument("--k", type=int, default=32)
-parser.add_argument("--lr", type=float, default=1e-3)
+parser.add_argument("--lr", type=float, default=5e-4)
 parser.add_argument("--max_epochs", type=int, default=20)
 parser.add_argument("--max_train_samples", type=int, default=None)
 parser.add_argument("--max_cal_samples", type=int, default=None)
-parser.add_argument("--num_workers", type=int, default=0,
-                     help="0 ist auf CPU/Windows meist am schnellsten.")
-parser.add_argument("--num_threads", type=int, default=8,
-                     help="8 Threads lasten die CPU gut aus.")
-parser.add_argument("--jit_compile", action="store_true",
-                     help="torch.jit.script auf das Modell anwenden (siehe 04 Compilation).")
+parser.add_argument("--num_workers", type=int, default=0)
+parser.add_argument("--num_threads", type=int, default=8)
+parser.add_argument("--jit_compile", action="store_true")
 args = parser.parse_args()
 
 START_TIME = time.time()
@@ -50,11 +47,6 @@ torch.set_num_threads(n_threads)
 torch.set_num_interop_threads(1)
 torch.manual_seed(42)
 
-print(f"CPU cores erkannt: {N_CPU}")
-print(f"Compute-Threads: {n_threads}  |  DataLoader-Worker: {n_workers}  |  Summe: {n_threads + n_workers}")
-if n_threads + n_workers > N_CPU:
-    print(f"  WARNUNG: Summe > verfuegbare Kerne -- evtl. Oversubscription!")
-
 BASE_DIR  = Path(__file__).parent
 CLEAN_DIR = BASE_DIR / "artifacts" / "cleaned"
 PREP_DIR  = BASE_DIR / "artifacts" / "prepared"
@@ -68,9 +60,13 @@ class ParquetImageDataset(Dataset):
             self.df = self.df.sample(max_samples, random_state=42).reset_index(drop=True)
 
         self.transform = transforms.Compose([
+            transforms.Resize((128, 128)),
             transforms.RandomHorizontalFlip(p=0.5),
             transforms.ToTensor(),
-        ]) if is_train else transforms.ToTensor()
+        ]) if is_train else transforms.Compose([
+            transforms.Resize((128, 128)),
+            transforms.ToTensor(),
+        ])
 
     def __len__(self):
         return len(self.df)
@@ -81,27 +77,35 @@ class ParquetImageDataset(Dataset):
         return self.transform(img), torch.tensor(row["binary_label"], dtype=torch.float32)
 
 def build_model(k):
-    # OPTIMIERT: BatchNorm2d für schnellere Konvergenz hinzugefügt
     return nn.Sequential(
         nn.Conv2d(3, k, kernel_size=3, padding=1), nn.BatchNorm2d(k), nn.ReLU(), nn.MaxPool2d(2),
         nn.Conv2d(k, 2 * k, kernel_size=3, padding=1), nn.BatchNorm2d(2 * k), nn.ReLU(), nn.MaxPool2d(2),
         nn.Conv2d(2 * k, 4 * k, kernel_size=3, padding=1), nn.BatchNorm2d(4 * k), nn.ReLU(),
-        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(4 * k, 1),
+        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(p=0.1), nn.Linear(4 * k, 1),
     )
 
 model = build_model(args.k)
 
-def evaluate(model, loader, device):
+# NEU: Berechnet jetzt auch den stabilen Loss
+def evaluate(model, loader, device, criterion=None):
     model.eval()
     probs, labels = [], []
+    total_loss = 0.0
     with torch.no_grad():
         for images, y in loader:
-            p = torch.sigmoid(model(images.to(device))).cpu().squeeze(1).tolist()
+            images = images.to(device)
+            outputs = model(images)
+            if criterion is not None:
+                y_tensor = y.to(device).unsqueeze(1)
+                loss = criterion(outputs, y_tensor)
+                total_loss += loss.item() * images.size(0)
+            p = torch.sigmoid(outputs).cpu().squeeze(1).tolist()
             probs.extend([p] if isinstance(p, float) else p)
             labels.extend(y.tolist())
-    return np.array(probs), np.array(labels)
+    avg_loss = total_loss / len(loader.dataset) if criterion else 0.0
+    return np.array(probs), np.array(labels), avg_loss
 
-def find_threshold(probs, labels, target_fpr=0.20):
+def find_threshold(probs, labels, target_fpr=0.17): 
     best_t, best_recall = 0.5, 0.0
     for t in np.arange(0.01, 1.00, 0.01):
         preds = (probs >= t).astype(int)
@@ -122,13 +126,6 @@ def train_cnn():
     global model
     model.to(device)
 
-    if args.jit_compile:
-        try:
-            model = torch.jit.script(model)
-            print("torch.jit.script erfolgreich angewendet (siehe Lecture 04, Ahead-of-Time Compilation).")
-        except Exception as e:
-            print(f"  jit.script fehlgeschlagen ({e}), fahre ohne JIT fort.")
-
     train_ds = ParquetImageDataset(CLEAN_DIR / "train.parquet", is_train=True,
                                     max_samples=args.max_train_samples)
     cal_ds   = ParquetImageDataset(PREP_DIR / "calibration.parquet",
@@ -146,8 +143,9 @@ def train_cnn():
     pos_weight = torch.tensor([args.pos_weight])
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = optim.AdamW(model.parameters(), lr=args.lr)
+    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=3, gamma=0.5)
 
-    best_recall_overall = -1.0
+    best_cal_loss = float('inf')
     stop = False
 
     for epoch in range(args.max_epochs):
@@ -176,22 +174,22 @@ def train_cnn():
         print(f"  >> Epochendauer: {epoch_duration:.1f}s  "
               f"({n_batches_done} Batches, {batches_per_sec:.2f} Batches/s)")
 
-        cal_probs, cal_labels = evaluate(model, cal_loader, device)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels)
+        # NEU: Speichern nach geringstem Loss, nicht nach schwankendem Recall!
+        cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.16)
 
-        if cal_recall > best_recall_overall:
-            best_recall_overall = cal_recall
+        if cal_loss < best_cal_loss:
+            best_cal_loss = cal_loss
             save_checkpoint(model, threshold, args.k)
-            print(f"  [NEUER BESTWERT] Epoche {epoch+1}: cal_recall={cal_recall:.3f} "
-                  f"@ threshold={threshold:.2f} -- gespeichert")
+            print(f"  [NEUER BESTWERT] Epoche {epoch+1}: cal_loss={cal_loss:.4f} (Recall: {cal_recall:.3f}) -- gespeichert")
         else:
-            print(f"  Epoche {epoch+1}: cal_recall={cal_recall:.3f} "
-                  f"(keine Verbesserung ggue. {best_recall_overall:.3f}, kein Save)")
+            print(f"  Epoche {epoch+1}: cal_loss={cal_loss:.4f} (keine Verbesserung)")
 
         if stop:
             break
+        scheduler.step()
 
-    if best_recall_overall < 0:
+    if best_cal_loss == float('inf'):
         print("WARNUNG: Keine einzige Epoche abgeschlossen -- kein Checkpoint vorhanden!")
         return
 
@@ -200,9 +198,14 @@ def train_cnn():
     eval_model = build_model(ckpt["k"])
     eval_model.load_state_dict(ckpt["state_dict"])
     eval_model.to(device)
-    threshold = float((OUT_DIR / "threshold.txt").read_text().strip())
 
-    val_probs, val_labels = evaluate(eval_model, val_loader, device)
+    # Finale Rekalibrierung mit 0.16 Puffer
+    cal_probs_final, cal_labels_final, _ = evaluate(eval_model, cal_loader, device)
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.155)
+    (OUT_DIR / "threshold.txt").write_text(str(threshold))
+    print(f"  Finaler Threshold: {threshold:.2f}")
+
+    val_probs, val_labels, _ = evaluate(eval_model, val_loader, device)
     val_preds = (val_probs >= threshold).astype(int)
     tn, fp, fn, tp = confusion_matrix(val_labels, val_preds, labels=[0, 1]).ravel()
     val_fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
@@ -221,14 +224,5 @@ def train_cnn():
     else:
         print("  FPR-Grenze eingehalten.")
 
-    with open(OUT_DIR / "metrics.txt", "w") as f:
-        f.write(f"k={args.k}\nbatch_size={args.batch_size}\nlr={args.lr}\n"
-                 f"pos_weight={args.pos_weight}\nthreshold={threshold:.4f}\n"
-                 f"recall_ai={val_recall:.4f}\nfpr={val_fpr:.4f}\nprecision={val_precision:.4f}\n"
-                 f"TP={tp} FP={fp} TN={tn} FN={fn}\n"
-                 f"cal_recall_best_epoch={best_recall_overall:.4f}\n"
-                 f"total_time={time.time()-START_TIME:.1f}s\n")
-
 if __name__ == "__main__":
-    print("Starte Task 1.2 Pipeline (CNN)...")
     train_cnn()
