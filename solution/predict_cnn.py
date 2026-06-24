@@ -2,7 +2,7 @@
 Task 1.2: CNN Prediction
 
 Run:
-    python predict.py --timeout_seconds 600
+    python predict_cnn.py --timeout_seconds 600
 """
 
 import io
@@ -32,12 +32,11 @@ MODEL_DIR   = BASE_DIR / "artifacts" / "task02"
 OUT_FILE    = MODEL_DIR / "predictions.csv"
 
 def build_model(k):
-    # KORREKTUR: BatchNorm2d muss hier zwingend auch rein, sonst crasht der state_dict Load!
     return nn.Sequential(
         nn.Conv2d(3, k, kernel_size=3, padding=1), nn.BatchNorm2d(k), nn.ReLU(), nn.MaxPool2d(2),
         nn.Conv2d(k, 2 * k, kernel_size=3, padding=1), nn.BatchNorm2d(2 * k), nn.ReLU(), nn.MaxPool2d(2),
         nn.Conv2d(2 * k, 4 * k, kernel_size=3, padding=1), nn.BatchNorm2d(4 * k), nn.ReLU(),
-        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(4 * k, 1),
+        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(p=0.1), nn.Linear(4 * k, 1),
     )
 
 def run_prediction():
@@ -65,7 +64,10 @@ def run_prediction():
     df = pd.concat(dfs, ignore_index=True)
     print(f"  Zeilen: {len(df):,}")
 
-    transform = transforms.ToTensor()
+    transform = transforms.Compose([
+        transforms.Resize((128, 128)),
+        transforms.ToTensor()
+    ])
     row_ids, preds = [], []
 
     print("\n[3/3] Fuehre Vorhersagen aus...")
