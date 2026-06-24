@@ -72,8 +72,7 @@ if __name__ == "__main__":
     
     process_split("validation")
     process_split("calibration")
-        
-    print(f"\nFertig! Gesamtdauer: {time.time() - START_TIME:.1f}s")
-
     process_split("calibration_augmented")
     process_split("validation_augmented")
+        
+    print(f"\nFertig! Gesamtdauer: {time.time() - START_TIME:.1f}s")

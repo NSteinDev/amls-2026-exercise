@@ -39,13 +39,9 @@ def time_left():
 def decode_image(raw_bytes: bytes) -> Image.Image:
     return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
 
-
+# Identical feature extraction as in train.py
 def extract_features(raw_bytes: bytes) -> np.ndarray:
-    """
-    Identical feature extraction as in train.py.
-    Must stay in sync with train.py at all times.
-    DCT (64) + Colour stats (9) + Noise residuals (3) = 76 features.
-    """
+    
     img = decode_image(raw_bytes)
 
     # 1. DCT features
