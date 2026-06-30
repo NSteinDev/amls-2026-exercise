@@ -201,7 +201,7 @@ def train_cnn():
 
     # Finale Rekalibrierung mit 0.16 Puffer
     cal_probs_final, cal_labels_final, _ = evaluate(eval_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.17)
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.16)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Finaler Threshold: {threshold:.2f}")
 
