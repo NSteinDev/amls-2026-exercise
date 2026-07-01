@@ -24,9 +24,9 @@ from sklearn.metrics import confusion_matrix
 # CLI
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds",    type=int,   default=1800)
-parser.add_argument("--pos_weight",         type=float, default=0.6)
-parser.add_argument("--batch_size",         type=int,   default=128)
-parser.add_argument("--k",                  type=int,   default=16)
+parser.add_argument("--pos_weight",         type=float, default=0.75)
+parser.add_argument("--batch_size",         type=int,   default=64)
+parser.add_argument("--k",                  type=int,   default=32)   
 parser.add_argument("--lr",                 type=float, default=5e-4)
 parser.add_argument("--max_epochs",         type=int,   default=20)
 parser.add_argument("--max_train_samples",  type=int,   default=None)
@@ -101,9 +101,9 @@ def evaluate(model, loader, device, criterion=None):
     return np.array(probs), np.array(labels), avg_loss
 
 
-def find_threshold(probs, labels, target_fpr=0.16):
+def find_threshold(probs, labels, target_fpr=0.14):
     best_t, best_recall = 0.5, 0.0
-    for t in np.arange(0.01, 1.00, 0.01):
+    for t in np.arange(0.01, 1.00, 0.005):
         tn, fp, fn, tp = confusion_matrix(labels, (probs >= t).astype(int), labels=[0, 1]).ravel()
         fpr    = fp / (fp + tn) if (fp + tn) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
@@ -163,7 +163,7 @@ def train_cnn():
         print(f"  >> Epoch {epoch+1} done in {time.time()-epoch_start:.1f}s  ({n_batches} batches)")
 
         cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.16)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.12)
 
         if cal_loss < best_cal_loss:
             best_cal_loss = cal_loss
@@ -183,9 +183,9 @@ def train_cnn():
     eval_model.load_state_dict(ckpt["state_dict"])
 
     cal_probs, cal_labels, _ = evaluate(eval_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.17)
+    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.153)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
-    print(f"  Final threshold: {threshold:.2f}")
+    print(f"  Final threshold: {threshold:.3f}")
 
     val_probs, val_labels, _ = evaluate(eval_model, val_loader, device)
     val_preds = (val_probs >= threshold).astype(int)
