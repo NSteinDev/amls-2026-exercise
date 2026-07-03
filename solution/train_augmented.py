@@ -22,11 +22,11 @@ from sklearn.metrics import confusion_matrix
 # CLI
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int,   default=1800)
-parser.add_argument("--batch_size",      type=int,   default=64) # GEÄNDERT: Mehr Lernschritte pro Epoche
+parser.add_argument("--batch_size",      type=int,   default=128)
 parser.add_argument("--lr",              type=float, default=2e-4)
-parser.add_argument("--k",               type=int,   default=32) 
+parser.add_argument("--k",               type=int,   default=16)
 parser.add_argument("--max_epochs",      type=int,   default=20)
-parser.add_argument("--pos_weight",      type=float, default=0.9) # GEÄNDERT: Aggressiverer Fokus auf KI
+parser.add_argument("--pos_weight",      type=float, default=0.95)
 parser.add_argument("--num_threads",     type=int,   default=8)
 args = parser.parse_args()
 
@@ -39,7 +39,6 @@ torch.manual_seed(42)
 def time_left():
     return TIMEOUT - (time.time() - START_TIME)
 
-# Paths
 BASE_DIR  = Path(__file__).parent
 CLEAN_DIR = BASE_DIR / "artifacts" / "cleaned"
 PREP_DIR  = BASE_DIR / "artifacts" / "prepared"
@@ -112,7 +111,7 @@ def evaluate(model, loader, device, criterion=None):
     return np.array(probs), np.array(labels), avg_loss
 
 
-def find_threshold(probs, labels, target_fpr=0.18):
+def find_threshold(probs, labels, target_fpr=0.14):
     best_t, best_recall = 0.5, 0.0
     for t in np.arange(0.01, 1.00, 0.005):
         tn, fp, fn, tp = confusion_matrix(labels, (probs >= t).astype(int), labels=[0, 1]).ravel()
@@ -162,8 +161,9 @@ def train_augmented():
 
     # 3. fine-tuning
     print("\n[3/4] Fine-tuning...")
-    criterion     = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([args.pos_weight]))
-    optimizer     = optim.AdamW(model.parameters(), lr=args.lr)
+    criterion  = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([args.pos_weight]))
+    optimizer  = optim.AdamW(model.parameters(), lr=args.lr)
+    scheduler  = torch.optim.lr_scheduler.StepLR(optimizer, step_size=3, gamma=0.5)
     best_cal_loss = float("inf")
     stop          = False
 
@@ -187,7 +187,7 @@ def train_augmented():
         print(f"  >> Epoch {epoch+1} done in {time.time()-epoch_start:.1f}s")
 
         cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.16)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.14)
 
         if cal_loss < best_cal_loss:
             best_cal_loss = cal_loss
@@ -199,6 +199,7 @@ def train_augmented():
 
         if stop:
             break
+        scheduler.step()
 
     # 4. final evaluation
     print("\n[4/4] Final validation...")
@@ -207,9 +208,9 @@ def train_augmented():
     best_model.load_state_dict(ckpt_best["state_dict"])
     best_model.to(device)
 
-    # KORREKTUR: Finale Rekalibrierung mit 0.14 Puffer
+    # final recalibration using available FPR budget
     cal_probs_final, cal_labels_final, _ = evaluate(best_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.17) # GEÄNDERT: Puffer reduziert für mehr Recall
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.175)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
@@ -223,7 +224,7 @@ def train_augmented():
     metrics = f"""Task 1.3: Augmented CNN
 ========================
 Augmentations: RandomHorizontalFlip, RandomGrayscale(0.4), ColorJitter, GaussianBlur, JPEGCompression
-pos_weight={args.pos_weight}  batch_size={args.batch_size}  lr={args.lr}
+pos_weight={args.pos_weight}  batch_size={args.batch_size}  lr={args.lr}  k={k}
 Threshold : {threshold:.4f}
 
 validation/:           Recall={r1:.4f}  FPR={f1:.4f}  Precision={p1:.4f}  TP={tp1} FP={fp1} TN={tn1} FN={fn1}

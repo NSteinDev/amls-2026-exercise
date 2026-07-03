@@ -27,7 +27,7 @@ parser.add_argument("--timeout_seconds",    type=int,   default=1800)
 parser.add_argument("--pos_weight",         type=float, default=0.75)
 parser.add_argument("--batch_size",         type=int,   default=128)
 parser.add_argument("--k",                  type=int,   default=16)   
-parser.add_argument("--lr",                 type=float, default=5e-4)
+parser.add_argument("--lr",                 type=float, default=4e-4)
 parser.add_argument("--max_epochs",         type=int,   default=20)
 parser.add_argument("--max_train_samples",  type=int,   default=None)
 parser.add_argument("--max_cal_samples",    type=int,   default=None)
@@ -163,7 +163,7 @@ def train_cnn():
         print(f"  >> Epoch {epoch+1} done in {time.time()-epoch_start:.1f}s  ({n_batches} batches)")
 
         cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.12)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.14)
 
         if cal_loss < best_cal_loss:
             best_cal_loss = cal_loss
@@ -183,7 +183,7 @@ def train_cnn():
     eval_model.load_state_dict(ckpt["state_dict"])
 
     cal_probs, cal_labels, _ = evaluate(eval_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.152)
+    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.155)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
