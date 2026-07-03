@@ -24,11 +24,11 @@ from sklearn.metrics import confusion_matrix
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int,   default=1800)
-parser.add_argument("--batch_size",      type=int,   default=64)
-parser.add_argument("--lr",              type=float, default=5e-4)
+parser.add_argument("--batch_size",      type=int,   default=64) # GEÄNDERT: Mehr Lernschritte pro Epoche
+parser.add_argument("--lr",              type=float, default=2e-4)
 parser.add_argument("--k",               type=int,   default=32) 
 parser.add_argument("--max_epochs",      type=int,   default=20)
-parser.add_argument("--pos_weight",      type=float, default=0.85) 
+parser.add_argument("--pos_weight",      type=float, default=0.9) # GEÄNDERT: Aggressiverer Fokus auf KI
 parser.add_argument("--num_threads",     type=int,   default=8)
 args = parser.parse_args()
 
@@ -185,7 +185,7 @@ def train_augmented():
 
         # KORREKTUR: Speicherung nach cal_loss
         cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.14)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.16)
 
         if cal_loss < best_cal_loss:
             best_cal_loss = cal_loss
@@ -204,9 +204,9 @@ def train_augmented():
     best_model.load_state_dict(ckpt_best["state_dict"])
     best_model.to(device)
 
-
+    # KORREKTUR: Finale Rekalibrierung mit 0.14 Puffer
     cal_probs_final, cal_labels_final, _ = evaluate(best_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.16)
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.17) # GEÄNDERT: Puffer reduziert für mehr Recall
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
