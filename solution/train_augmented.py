@@ -206,7 +206,7 @@ def train_augmented():
 
     # KORREKTUR: Finale Rekalibrierung mit 0.14 Puffer
     cal_probs_final, cal_labels_final, _ = evaluate(best_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.17) # GEÄNDERT: Puffer reduziert für mehr Recall
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.18) # GEÄNDERT: Puffer reduziert für mehr Recall
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
