@@ -6,10 +6,7 @@ Run:
     python train_augmented.py --timeout_seconds 1800
 """
 
-import io
-import time
-import random
-import argparse
+import io, time, random, argparse
 from pathlib import Path
 
 import numpy as np
@@ -22,13 +19,14 @@ from torchvision import transforms
 from PIL import Image
 from sklearn.metrics import confusion_matrix
 
+# CLI
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int,   default=1800)
-parser.add_argument("--batch_size",      type=int,   default=64) # GEÄNDERT: Mehr Lernschritte pro Epoche
+parser.add_argument("--batch_size",      type=int,   default=128)
 parser.add_argument("--lr",              type=float, default=2e-4)
-parser.add_argument("--k",               type=int,   default=32) 
+parser.add_argument("--k",               type=int,   default=16)
 parser.add_argument("--max_epochs",      type=int,   default=20)
-parser.add_argument("--pos_weight",      type=float, default=0.9) # GEÄNDERT: Aggressiverer Fokus auf KI
+parser.add_argument("--pos_weight",      type=float, default=0.95)
 parser.add_argument("--num_threads",     type=int,   default=8)
 args = parser.parse_args()
 
@@ -61,6 +59,7 @@ class RandomJPEGCompression:
             img = Image.open(buf).convert("RGB")
         return img
 
+
 TRAIN_TRANSFORM = transforms.Compose([
     transforms.Resize((128, 128)),
     transforms.RandomHorizontalFlip(p=0.5),
@@ -84,6 +83,7 @@ class ParquetImageDataset(Dataset):
         row = self.df.iloc[idx]
         img = Image.open(io.BytesIO(row["image"])).convert("RGB")
         return self.transform(img), torch.tensor(row["binary_label"], dtype=torch.float32)
+
 
 def build_model(k):
     return nn.Sequential(
@@ -110,9 +110,9 @@ def evaluate(model, loader, device, criterion=None):
     avg_loss = total_loss / len(loader.dataset) if criterion else 0.0
     return np.array(probs), np.array(labels), avg_loss
 
+
 def find_threshold(probs, labels, target_fpr=0.14):
     best_t, best_recall = 0.5, 0.0
-    # KORREKTUR: Feinere 0.005 Schritte für stabilere Thresholds
     for t in np.arange(0.01, 1.00, 0.005):
         tn, fp, fn, tp = confusion_matrix(labels, (probs >= t).astype(int), labels=[0, 1]).ravel()
         fpr    = fp / (fp + tn) if (fp + tn) > 0 else 0.0
@@ -120,6 +120,7 @@ def find_threshold(probs, labels, target_fpr=0.14):
         if fpr <= target_fpr and recall > best_recall:
             best_recall, best_t = recall, t
     return best_t, best_recall
+
 
 def report(probs, labels, name, threshold):
     preds = (probs >= threshold).astype(int)
@@ -150,17 +151,19 @@ def train_augmented():
     model.to(device)
     print(f"  k={k}  |  Task 1.2 threshold: {(TASK02 / 'threshold.txt').read_text().strip()}")
 
+    # 2. datasets
     print("\n[2/4] Loading datasets...")
     train_loader   = DataLoader(ParquetImageDataset(CLEAN_DIR / "train.parquet", TRAIN_TRANSFORM), batch_size=args.batch_size, shuffle=True,  num_workers=0)
-    # KORREKTUR: Kalibrierung auf AUGMENTED Daten
     cal_loader     = DataLoader(ParquetImageDataset(PREP_DIR  / "calibration_augmented.parquet"),  batch_size=128,             shuffle=False, num_workers=0)
     val_loader     = DataLoader(ParquetImageDataset(PREP_DIR  / "validation.parquet"),             batch_size=128,             shuffle=False, num_workers=0)
     val_aug_loader = DataLoader(ParquetImageDataset(PREP_DIR  / "validation_augmented.parquet"),   batch_size=128,             shuffle=False, num_workers=0)
     print(f"  Train={len(train_loader.dataset)}  Cal_aug={len(cal_loader.dataset)}  Val={len(val_loader.dataset)}  Val_aug={len(val_aug_loader.dataset)}")
 
+    # 3. fine-tuning
     print("\n[3/4] Fine-tuning...")
-    criterion     = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([args.pos_weight]))
-    optimizer     = optim.AdamW(model.parameters(), lr=args.lr)
+    criterion  = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([args.pos_weight]))
+    optimizer  = optim.AdamW(model.parameters(), lr=args.lr)
+    scheduler  = torch.optim.lr_scheduler.StepLR(optimizer, step_size=3, gamma=0.5)
     best_cal_loss = float("inf")
     stop          = False
 
@@ -183,9 +186,8 @@ def train_augmented():
 
         print(f"  >> Epoch {epoch+1} done in {time.time()-epoch_start:.1f}s")
 
-        # KORREKTUR: Speicherung nach cal_loss
         cal_probs, cal_labels, cal_loss = evaluate(model, cal_loader, device, criterion)
-        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.16)
+        threshold, cal_recall = find_threshold(cal_probs, cal_labels, target_fpr=0.14)
 
         if cal_loss < best_cal_loss:
             best_cal_loss = cal_loss
@@ -197,20 +199,22 @@ def train_augmented():
 
         if stop:
             break
+        scheduler.step()
 
+    # 4. final evaluation
     print("\n[4/4] Final validation...")
     ckpt_best  = torch.load(OUT_DIR / "model.pth", map_location=device, weights_only=True)
     best_model = build_model(ckpt_best["k"])
     best_model.load_state_dict(ckpt_best["state_dict"])
     best_model.to(device)
 
-    # KORREKTUR: Finale Rekalibrierung mit 0.14 Puffer
+    # final recalibration using available FPR budget
     cal_probs_final, cal_labels_final, _ = evaluate(best_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.18) # GEÄNDERT: Puffer reduziert für mehr Recall
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.175)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
-    val_probs,     val_labels, _     = evaluate(best_model, val_loader,     device)
+    val_probs,     val_labels,     _ = evaluate(best_model, val_loader,     device)
     val_aug_probs, val_aug_labels, _ = evaluate(best_model, val_aug_loader, device)
 
     print(f"\n=== Validation Results (threshold={threshold:.3f}) ===")
@@ -220,6 +224,7 @@ def train_augmented():
     metrics = f"""Task 1.3: Augmented CNN
 ========================
 Augmentations: RandomHorizontalFlip, RandomGrayscale(0.4), ColorJitter, GaussianBlur, JPEGCompression
+pos_weight={args.pos_weight}  batch_size={args.batch_size}  lr={args.lr}  k={k}
 Threshold : {threshold:.4f}
 
 validation/:           Recall={r1:.4f}  FPR={f1:.4f}  Precision={p1:.4f}  TP={tp1} FP={fp1} TN={tn1} FN={fn1}
@@ -229,6 +234,7 @@ Total time: {time.time()-START_TIME:.1f}s
     (OUT_DIR / "metrics.txt").write_text(metrics)
     print(metrics)
     print(f"Saved to: {OUT_DIR}")
+
 
 if __name__ == "__main__":
     train_augmented()

@@ -183,7 +183,7 @@ def train_cnn():
     eval_model.load_state_dict(ckpt["state_dict"])
 
     cal_probs, cal_labels, _ = evaluate(eval_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.18)
+    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.152)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
