@@ -25,9 +25,9 @@ from sklearn.metrics import confusion_matrix
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds",    type=int,   default=1800)
 parser.add_argument("--pos_weight",         type=float, default=0.75)
-parser.add_argument("--batch_size",         type=int,   default=128)
-parser.add_argument("--k",                  type=int,   default=16)   
-parser.add_argument("--lr",                 type=float, default=4e-4)
+parser.add_argument("--batch_size",         type=int,   default=64)
+parser.add_argument("--k",                  type=int,   default=32)   
+parser.add_argument("--lr",                 type=float, default=5e-4)
 parser.add_argument("--max_epochs",         type=int,   default=20)
 parser.add_argument("--max_train_samples",  type=int,   default=None)
 parser.add_argument("--max_cal_samples",    type=int,   default=None)
@@ -183,7 +183,7 @@ def train_cnn():
     eval_model.load_state_dict(ckpt["state_dict"])
 
     cal_probs, cal_labels, _ = evaluate(eval_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.155)
+    threshold, _ = find_threshold(cal_probs, cal_labels, target_fpr=0.185)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 
