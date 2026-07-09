@@ -210,7 +210,7 @@ def train_augmented():
 
     # final recalibration using available FPR budget
     cal_probs_final, cal_labels_final, _ = evaluate(best_model, cal_loader, device)
-    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.175)
+    threshold, _ = find_threshold(cal_probs_final, cal_labels_final, target_fpr=0.18)
     (OUT_DIR / "threshold.txt").write_text(str(threshold))
     print(f"  Final threshold: {threshold:.3f}")
 

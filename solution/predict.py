@@ -1,151 +1,103 @@
 """
-Task 1.2: 
+Task 1.2: CNN Prediction
 
 Run:
-    python predict.py --timeout_seconds 600
+    python predict_cnn.py --timeout_seconds 600
 """
 
 import io
 import time
 import argparse
-import pickle
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
-from PIL import Image, ImageFilter
-from scipy.fftpack import dct
-import colorsys
+import torch
+import torch.nn as nn
+from torchvision import transforms
+from PIL import Image
 
-# CLI scripts
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=600)
 args = parser.parse_args()
 
 START_TIME = time.time()
-TIMEOUT    = args.timeout_seconds
+TIMEOUT = args.timeout_seconds
 
-# Paths
+def time_left():
+    return TIMEOUT - (time.time() - START_TIME)
+
 BASE_DIR    = Path(__file__).parent
 PREDICT_DIR = BASE_DIR / "data" / "predict"
 MODEL_DIR   = BASE_DIR / "artifacts" / "task02"
 OUT_FILE    = MODEL_DIR / "predictions.csv"
 
-# Helpers
-def time_left():
-    return TIMEOUT - (time.time() - START_TIME)
+def build_model(k):
+    return nn.Sequential(
+        nn.Conv2d(3, k, kernel_size=3, padding=1), nn.BatchNorm2d(k), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Conv2d(k, 2 * k, kernel_size=3, padding=1), nn.BatchNorm2d(2 * k), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Conv2d(2 * k, 4 * k, kernel_size=3, padding=1), nn.BatchNorm2d(4 * k), nn.ReLU(),
+        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(p=0.1), nn.Linear(4 * k, 1),
+    )
 
+def run_prediction():
+    print("=" * 55)
+    print("Task 1.2 -- Predict")
+    print("=" * 55)
 
-def decode_image(raw_bytes: bytes) -> Image.Image:
-    return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    device = torch.device("cpu")
 
-# Identical feature extraction as in train.py
-def extract_features(raw_bytes: bytes) -> np.ndarray:
-    
-    img = decode_image(raw_bytes)
+    print("\n[1/3] Lade Modell und Threshold...")
+    ckpt = torch.load(MODEL_DIR / "model.pth", map_location=device, weights_only=True)
+    k = ckpt["k"]
+    model = build_model(k)
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
 
-    # 1. DCT features
-    gray  = np.array(img.convert("L").resize((64, 64)), dtype=np.float32)
-    dct2d = dct(dct(gray, axis=0, norm="ortho"), axis=1, norm="ortho")
-    dct_block    = dct2d[:8, :8].flatten()
-    dct_block[0] = 0
+    threshold = float((MODEL_DIR / "threshold.txt").read_text().strip())
+    print(f"  k         : {k}")
+    print(f"  Threshold : {threshold:.2f}")
 
-    # 2. Colour statistics
-    arr  = np.array(img.resize((64, 64)), dtype=np.float32) / 255.0
-    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
-    r_mean, g_mean, b_mean = r.mean(), g.mean(), b.mean()
-    r_std,  g_std,  b_std  = r.std(),  g.std(),  b.std()
-    _, saturation, brightness = colorsys.rgb_to_hsv(r_mean, g_mean, b_mean)
-    global_contrast = arr.std()
+    print("\n[2/3] Lade Predict-Daten...")
+    dfs = [pd.read_parquet(p) for p in sorted(PREDICT_DIR.glob("*.parquet"))]
+    if not dfs:
+        raise FileNotFoundError(f"Keine parquet Dateien in {PREDICT_DIR}")
+    df = pd.concat(dfs, ignore_index=True)
+    print(f"  Zeilen: {len(df):,}")
 
-    colour_feats = np.array([
-        r_mean, g_mean, b_mean,
-        r_std,  g_std,  b_std,
-        saturation, brightness, global_contrast,
+    transform = transforms.Compose([
+        transforms.Resize((128, 128)),
+        transforms.ToTensor()
     ])
+    row_ids, preds = [], []
 
-    # 3. Noise residuals
-    gray_img  = img.convert("L").resize((64, 64))
-    blurred   = gray_img.filter(ImageFilter.GaussianBlur(radius=2))
-    residual  = np.array(gray_img, dtype=np.float32) - \
-                np.array(blurred,  dtype=np.float32)
-    noise_std      = residual.std()
-    noise_mean_abs = np.abs(residual).mean()
-    noise_kurtosis = float(pd.Series(residual.flatten()).kurt())
+    print("\n[3/3] Fuehre Vorhersagen aus...")
+    with torch.no_grad():
+        for i, row in enumerate(df.itertuples(index=False), start=1):
+            if time_left() < 15:
+                print(f"  Timeout naehert sich bei Zeile {i} -- schreibe Teilergebnisse.")
+                break
 
-    noise_feats = np.array([noise_std, noise_mean_abs, noise_kurtosis])
+            img = Image.open(io.BytesIO(row.image)).convert("RGB")
+            t = transform(img).unsqueeze(0).to(device)
+            prob = torch.sigmoid(model(t)).item()
+            preds.append(1 if prob >= threshold else 0)
+            row_ids.append(int(row.row_id))
 
-    return np.concatenate([dct_block, colour_feats, noise_feats])
+            if i % 500 == 0:
+                print(f"  {i:,}/{len(df):,} verarbeitet ({time.time()-START_TIME:.0f}s)")
 
+    out_df = pd.DataFrame({"row_id": row_ids, "predicted_label": preds})
+    out_df.to_csv(OUT_FILE, index=False)
 
-# Main
-print("=" * 55)
-print("Task 1.2 — Predict")
-print("=" * 55)
+    n_ai = int(sum(preds))
+    n_real = len(preds) - n_ai
+    total = max(len(out_df), 1)
+    print(f"\n--- Fertig ---")
+    print(f"  Vorhergesagt total : {len(out_df):,}")
+    print(f"  Real (0)           : {n_real:,}  ({100*n_real/total:.1f}%)")
+    print(f"  AI   (1)           : {n_ai:,}  ({100*n_ai/total:.1f}%)")
+    print(f"  Output             : {OUT_FILE}")
+    print(f"  Zeit               : {time.time()-START_TIME:.1f}s")
 
-# 1. Load model and threshold
-print("\n[1/3] Loading model and threshold...")
-
-with open(MODEL_DIR / "model.pkl", "rb") as f:
-    saved = pickle.load(f)
-    model  = saved["model"]
-    scaler = saved["scaler"]
-
-with open(MODEL_DIR / "threshold.txt", "r") as f:
-    threshold = float(f.read().strip())
-
-print(f"  Model loaded     : Logistic Regression")
-print(f"  Threshold        : {threshold:.2f}")
-
-# 2. Load predict split and extract features
-print("\n[2/3] Loading predict data and extracting features...")
-
-dfs = []
-for p in sorted(PREDICT_DIR.glob("*.parquet")):
-    dfs.append(pd.read_parquet(p))
-
-if not dfs:
-    raise FileNotFoundError(f"No parquet files found in {PREDICT_DIR}")
-
-df = pd.concat(dfs, ignore_index=True)
-print(f"  Rows to predict : {len(df):,}")
-
-row_ids  = []
-features = []
-
-for i, row in enumerate(df.itertuples(index=False), start=1):
-
-    if time_left() < 15:
-        print(f"  Timeout approaching at row {i} — writing partial predictions.")
-        break
-
-    features.append(extract_features(row.image))
-    row_ids.append(int(row.row_id))
-
-    if i % 500 == 0:
-        elapsed = time.time() - START_TIME
-        print(f"  {i:,}/{len(df):,} processed  ({elapsed:.0f}s elapsed)")
-
-# 3. Predict and save
-print("\n[3/3] Running predictions...")
-
-X      = scaler.transform(np.array(features))
-probs  = model.predict_proba(X)[:, 1]
-preds  = (probs >= threshold).astype(int)
-
-out_df = pd.DataFrame({
-    "row_id":          row_ids,
-    "predicted_label": preds,
-})
-out_df.to_csv(OUT_FILE, index=False)
-
-n_ai   = int(preds.sum())
-n_real = int((preds == 0).sum())
-elapsed_total = time.time() - START_TIME
-
-print(f"\n--- Done ---")
-print(f"  Total predicted : {len(out_df):,}")
-print(f"  Predicted real  : {n_real:,}  ({100*n_real/len(out_df):.1f}%)")
-print(f"  Predicted AI    : {n_ai:,}  ({100*n_ai/len(out_df):.1f}%)")
-print(f"  Output          : {OUT_FILE}")
-print(f"  Time elapsed    : {elapsed_total:.1f}s")
+if __name__ == "__main__":
+    run_prediction()
