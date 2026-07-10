@@ -29,12 +29,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from sklearn.metrics import confusion_matrix
 
-# ==========================================
 # Setup
-# ==========================================
 BASE_DIR   = Path(__file__).parent
 PREP_DIR   = BASE_DIR / "artifacts" / "prepared"
-# GEÄNDERT: Lade das finale, beste Modell aus Task 1.3
 MODEL_DIR  = BASE_DIR / "artifacts" / "task03" 
 OUT_DIR    = BASE_DIR / "artifacts" / "explainability"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -129,9 +126,7 @@ def save_example_grid(images_pil, probs, true_labels, pred_labels, title, path, 
     plt.close()
 
 
-# ==========================================
 # Main
-# ==========================================
 def main():
     device = torch.device("cpu")
 
@@ -177,9 +172,7 @@ def main():
     print(f"\n  Recall_ai={recall:.3f}  FPR={fpr:.3f}")
     print(f"  TP={tp} FP={fp} TN={tn} FN={fn}")
 
-    # ==========================================
     # 1. FP/FN-Beispiele
-    # ==========================================
     fp_idx = [i for i in range(len(all_true)) if all_true[i]==0 and all_preds[i]==1]
     fn_idx = [i for i in range(len(all_true)) if all_true[i]==1 and all_preds[i]==0]
 
@@ -208,9 +201,7 @@ def main():
         )
         print("  Gespeichert: fn_examples.png")
 
-    # ==========================================
     # 2. Occlusion Maps (je 3 Real + 3 AI)
-    # ==========================================
     print("\nBerechne Occlusion Maps (dauert ~2-3 Min.)...")
 
     real_idx = [i for i in range(len(all_true))
@@ -232,9 +223,7 @@ def main():
             )
             print(f"  Gespeichert: {out_path.name}")
 
-    # ==========================================
     # 3. Summary
-    # ==========================================
     summary = f"""Task 1.4 -- Explainability Summary
 ====================================
 Modell      : CNN + BatchNorm + Dropout(0.1)
