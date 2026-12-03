@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 from clean import clean_image
 
-# CLI scripts
+# Command line interface
 parser = argparse.ArgumentParser()
 parser.add_argument("--timeout_seconds", type=int, default=600)
 args = parser.parse_args()
@@ -20,18 +20,18 @@ def process_split(split_name: str):
     input_dir = DATA_DIR / split_name
     
     if not input_dir.exists():
-        print(f"Überspringe {split_name}: Ordner fehlt.")
+        print(f"Skipping {split_name}: the directory is missing.")
         return
         
-    print(f"\nLade {split_name}...")
+    print(f"\nLoading {split_name}...")
     
     dfs = []
-    # Sucht und lädt alle .parquet Dateien im Ordner (falls Daten aufgeteilt wurden)
+    # Collect every .parquet file in the directory, in case the split was written in parts
     for p in input_dir.glob("*.parquet"):
         dfs.append(pd.read_parquet(p))
         
     if not dfs:
-        print("Keine Daten gefunden.")
+        print("No data found.")
         return
         
     df = pd.concat(dfs, ignore_index=True)
@@ -40,7 +40,7 @@ def process_split(split_name: str):
     cleaned_labels = []
     skipped = 0
 
-    # Iteriert zeilenweise durch die Tabelle
+    # Walk through the table row by row
     for i, row in enumerate(df.itertuples(index=False), start=1):
         cleaned = clean_image(row.image)
         
@@ -54,20 +54,20 @@ def process_split(split_name: str):
 
         if i % 500 == 0:
             elapsed = time.time() - START_TIME
-            print(f"  {i}/{len(df)} verarbeitet (Dauer bisher: {elapsed:.1f}s)")
+            print(f"  {i}/{len(df)} processed (elapsed: {elapsed:.1f}s)")
 
     out_file = PREP_DIR / f"{split_name}.parquet"
     out_df = pd.DataFrame({
         "image": cleaned_images,
-        "binary_label": pd.array(cleaned_labels, dtype="int8"),        # 8 Bit Int verbraucht sehr wenig ram
+        "binary_label": pd.array(cleaned_labels, dtype="int8"),        # An 8 bit integer keeps the memory footprint small
     })
     out_df.to_parquet(out_file, index=False)
     
-    print(f"Gespeichert: {out_file.name} (Übersprungen: {skipped})")
+    print(f"Saved: {out_file.name} (skipped: {skipped})")
 
 # Entry
 if __name__ == "__main__":
-    print("Starte Daten-Vorbereitung...")
+    print("Starting data preparation...")
     PREP_DIR.mkdir(parents=True, exist_ok=True)
     
     process_split("validation")
@@ -75,4 +75,4 @@ if __name__ == "__main__":
     process_split("calibration_augmented")
     process_split("validation_augmented")
         
-    print(f"\nFertig! Gesamtdauer: {time.time() - START_TIME:.1f}s")
+    print(f"\nDone. Total time: {time.time() - START_TIME:.1f}s")
